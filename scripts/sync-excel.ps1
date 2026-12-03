@@ -95,7 +95,11 @@ function Get-PIValueForSlot {
     param([DateTime]$SlotDt)
     if (-not $piPoint) { return $null }
     try {
-        $localDt = [DateTime]::SpecifyKind($SlotDt, [DateTimeKind]::Local)
+        $now = Get-Date
+        # PI Server returns No Data for future timestamps; use current time as a provisional value
+        # until the slot arrives (the 12h-recent sync after slot time overwrites with the exact slot value).
+        $queryDt = if ($SlotDt -gt $now) { $now } else { $SlotDt }
+        $localDt = [DateTime]::SpecifyKind($queryDt, [DateTimeKind]::Local)
         $afTime = [OSIsoft.AF.Time.AFTime]::new($localDt)
         $valObj = $piPoint.InterpolatedValue($afTime)
         if ($valObj -and $valObj.IsGood) {
