@@ -3,6 +3,7 @@
  * ฟังก์ชันล้วน (Pure Function) ทดสอบได้ง่ายและแม่นยำ
  */
 import { nearestSlot, calcDiff, formatTime, readingId, shiftOf } from './shift-logic.js';
+import { PUMP_TAGS } from './app-config.js';
 
 const HOUR = 3600 * 1000;
 const BKK_OFFSET = 7 * HOUR;
@@ -47,9 +48,10 @@ export function parseLineMessage(text, refDateMs = Date.now()) {
       replyText: [
         '📖 วิธีใช้งานบอท Monitor PP-601:',
         '1. ส่งค่าอุณหภูมิ เช่น:',
-        '   22:00',
-        '   A 125/77',
-        '   C 128/94',
+        '   10:00',
+        '   A',
+        '   Temp 111',
+        '   (PP-601A/C Out และ PP-601B In/Out ดึงจาก PI อัตโนมัติ)',
         '2. คำสั่งพิเศษ:',
         '   • พิมพ์ "status" หรือ "สรุป" เพื่อดูค่าล่าสุด',
         '   • พิมพ์ "help" เพื่อดูวิธีใช้งาน',
@@ -58,9 +60,9 @@ export function parseLineMessage(text, refDateMs = Date.now()) {
     };
   }
 
-  // ตรวจสอบเบื้องต้น: ต้องมีรูปแบบตัวเลขคู่ เช่น 108/65 หรือตัวเลขเดี่ยวคู่กับปั๊ม เช่น B 115
+  // ตรวจสอบเบื้องต้น: ต้องมีรูปแบบตัวเลขคู่ เช่น 108/65 หรือตัวเลขเดี่ยวคู่กับปั๊ม เช่น B 115 หรือ A\nTemp 111
   const tempPairRegex = /\b(\d{2,3}(?:\.\d+)?)\s*[/]\s*(\d{2,3}(?:\.\d+)?)\b/;
-  const tempSingleRegex = /(?:PP[- ]?601\s*|\b)[ABC]\b[^\n\d]*(\d{2,3}(?:\.\d+)?)\b/i;
+  const tempSingleRegex = /(?:PP[- ]?601\s*|\b)[ABC]\b(?:[^\n\d]*|\s*(?:temp(?:\s*gauge)?|(?:TG|TI)(?:-\d{4}[ABC]?)?)\s*[:=]?\s*)(\d{2,3}(?:\.\d+)?)\b/i;
   if (!tempPairRegex.test(cleaned) && !tempSingleRegex.test(cleaned)) {
     return { isPumpReport: false };
   }
@@ -133,9 +135,9 @@ export function parseLineMessage(text, refDateMs = Date.now()) {
     }
   }
 
-  // รองรับปั๊มที่มีค่าเดี่ยว (เช่น ปั๊ม B มีเฉพาะค่าหน้างาน TG-2602B)
+  // รองรับปั๊มที่มีค่าเดี่ยว (เช่น A\nTemp 111 หรือ B 115)
   const foundPumps = new Set(readings.map((r) => r.pump));
-  const singlePattern = /(?:PP[- ]?601\s*|\b)([ABC])\b[\s:=]*(?:\d{1,2}[:.]\d{2}(?:\s*(?:น\.?|hrs?))?)?[\s:=]*(?:(?:temp(?:\s*gauge)?|TG(?:-\d{4})?)\s*[:=]?\s*|\s*)(\d{2,3}(?:\.\d+)?)(?!\s*[/])(?:[^\n()]*\(([^)]+)\))?/gi;
+  const singlePattern = /(?:PP[- ]?601\s*|\b)([ABC])\b[\s:=]*(?:\d{1,2}[:.]\d{2}(?:\s*(?:น\.?|hrs?))?)?[\s:=]*(?:(?:temp(?:\s*gauge)?|(?:TG|TI)(?:-\d{4}[ABC]?)?)\s*[:=]?\s*|\s*)(\d{2,3}(?:\.\d+)?)(?!\s*[/])(?:[^\n()]*\(([^)]+)\))?/gi;
 
   let singleMatch;
   while ((singleMatch = singlePattern.exec(cleaned)) !== null) {
@@ -172,17 +174,19 @@ export function parseLineMessage(text, refDateMs = Date.now()) {
     `✓ บันทึกค่า PP-601 รอบ ${timeStr} เรียบร้อย`,
     ...readings.map((r) => {
       const noteStr = r.note ? ` (${r.note})` : '';
+      const outTag = PUMP_TAGS[r.pump]?.out || 'TG-3603';
       if (r.tg3603 == null) {
-        return `• PP-601${r.pump}: ${r.tg3602}/- (รอ DCS)${noteStr}`;
+        return `• PP-601${r.pump}: ${r.tg3602}/- (รอ PI ${outTag})${noteStr}`;
       }
       return `• PP-601${r.pump}: ${r.tg3602}/${r.tg3603} (Diff ${r.diff})${noteStr}`;
     }),
   ];
 
-  // ตรวจเตือนเกณฑ์ (TG-3603 < 70 หรือ Diff < 20)
+  // ตรวจเตือนเกณฑ์ (Temp out < 70 หรือ Diff < 20)
   const alarms = [];
   for (const r of readings) {
-    if (r.tg3603 != null && r.tg3603 < 70) alarms.push(`⚠ PP-601${r.pump} TG-3603 ต่ำกว่าเกณฑ์ (${r.tg3603} < 70 °C)`);
+    const outTag = PUMP_TAGS[r.pump]?.out || 'TG-3603';
+    if (r.tg3603 != null && r.tg3603 < 70) alarms.push(`⚠ PP-601${r.pump} ${outTag} ต่ำกว่าเกณฑ์ (${r.tg3603} < 70 °C)`);
     if (r.diff != null && r.diff < 20) alarms.push(`⚠ PP-601${r.pump} Diff ต่ำกว่าเกณฑ์ (${r.diff} < 20 °C)`);
   }
 

@@ -3,6 +3,7 @@
  */
 import { parseLineMessage, verifyLineSignature } from './modules/line-parser.js';
 import { shiftOf } from './modules/shift-logic.js';
+import { PUMP_TAGS } from './modules/app-config.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -507,8 +508,9 @@ async function handleStatusCommand(replyToken, env) {
       ['A', 'B', 'C'].forEach((p) => {
         const r = latest[p];
         if (r) {
-          const inStr = r.tg3602 != null ? `${r.tg3602}°` : '-';
-          const outStr = r.tg3603 != null ? `${r.tg3603}°` : '(รอ DCS)';
+          const tags = PUMP_TAGS[p] || { in: 'TG-3602', out: 'TG-3603' };
+          const inStr = r.tg3602 != null ? `${r.tg3602}°` : `(รอ PI ${tags.in})`;
+          const outStr = r.tg3603 != null ? `${r.tg3603}°` : `(รอ PI ${tags.out})`;
           const diffStr = r.diff != null ? ` (Diff ${r.diff}°)` : '';
           const isWarn = (r.tg3603 != null && r.tg3603 < 70) || (r.diff != null && r.diff < 20);
           reply += `• PP-601${p}: In ${inStr} / Out ${outStr}${diffStr} ${isWarn ? '⚠️' : '🟢'}\n`;

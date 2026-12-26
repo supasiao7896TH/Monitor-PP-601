@@ -103,7 +103,7 @@ export function mount(root, { repo, store }) {
 
     // ----- ตาราง: แถว = slot · คอลัมน์ = pump × (TG-3602, TG-3603, Diff)
     const head1 = h('tr', {}, h('th', { rowSpan: 2 }, 'เวลา'), pumps.map((p) => h('th', { colSpan: 3, class: 'grp' }, `PP-601${p}`)));
-    const head2 = h('tr', {}, pumps.map(() => [h('th', {}, '3602'), h('th', {}, '3603'), h('th', {}, 'Diff')]));
+    const head2 = h('tr', {}, pumps.map(() => [h('th', {}, 'In'), h('th', {}, 'Out'), h('th', {}, 'Diff')]));
     const body = slots.map((s) =>
       h(
         'tr',
@@ -226,7 +226,7 @@ export function mount(root, { repo, store }) {
         latestChip = h(
           'span',
           { class: `chip ${hasAlarm ? 'chip-crit' : 'chip-ok'} num` },
-          `ล่าสุด ${formatTime(latest.slotTime)}: 3602=${fmt(latest.tg3602)}° · 3603=${fmt(latest.tg3603)}° (Diff ${fmt(latest.diff)}°)`,
+          `ล่าสุด ${formatTime(latest.slotTime)}: In=${fmt(latest.tg3602)}° · Out=${fmt(latest.tg3603)}° (Diff ${fmt(latest.diff)}°)`,
         );
       }
 
@@ -246,9 +246,9 @@ export function mount(root, { repo, store }) {
             h(
               'div',
               { class: 'caption num', style: 'display: flex; gap: 8px; flex-wrap: wrap;' },
-              h('span', {}, h('strong', {}, '3602'), ` สูงสุด ${fmt(st2.max)} · เฉลี่ย ${fmt(st2.avg)}`),
+              h('span', {}, h('strong', {}, 'In'), ` สูงสุด ${fmt(st2.max)} · เฉลี่ย ${fmt(st2.avg)}`),
               h('span', {}, '·'),
-              h('span', {}, h('strong', {}, '3603'), ` สูงสุด ${fmt(st3.max)} · เฉลี่ย ${fmt(st3.avg)}`),
+              h('span', {}, h('strong', {}, 'Out'), ` สูงสุด ${fmt(st3.max)} · เฉลี่ย ${fmt(st3.avg)}`),
               h('span', {}, '·'),
               h('span', {}, h('strong', {}, 'Diff'), ` ต่ำสุด ${fmt(stD.count ? Math.min(...s.diff.filter((v) => v != null)) : null)}`),
             ),
@@ -259,7 +259,7 @@ export function mount(root, { repo, store }) {
 
       const datasets = [
         {
-          label: 'TG-3602',
+          label: p === 'B' ? 'TI-3602B (In)' : 'TG-3602A (In)',
           data: s.tg3602,
           borderColor: cssVar('--accent'),
           backgroundColor: cssVar('--accent'),
@@ -271,7 +271,7 @@ export function mount(root, { repo, store }) {
           spanGaps: false,
         },
         {
-          label: 'TG-3603',
+          label: p === 'B' ? 'TI-2610B (Out)' : 'TI-3603A (Out)',
           data: s.tg3603,
           borderColor: cssVar('--accent-2'),
           backgroundColor: cssVar('--accent-2'),
@@ -428,7 +428,7 @@ export function mount(root, { repo, store }) {
         latestLongChip = h(
           'span',
           { class: `chip ${hasAlarm ? 'chip-crit' : 'chip-ok'} num` },
-          `ล่าสุด ${formatDateTime(latest.slotTime)}: 3602=${fmt(latest.tg3602)}° · 3603=${fmt(latest.tg3603)}° (Diff ${fmt(latest.diff)}°)`,
+          `ล่าสุด ${formatDateTime(latest.slotTime)}: In=${fmt(latest.tg3602)}° · Out=${fmt(latest.tg3603)}° (Diff ${fmt(latest.diff)}°)`,
         );
       }
 
@@ -450,9 +450,9 @@ export function mount(root, { repo, store }) {
               { class: 'caption num', style: 'display: flex; gap: 8px; flex-wrap: wrap;' },
               h('span', {}, `เริ่ม ${formatDateTime(start)}${stopped} · ${st3.count} ค่า${capped}`),
               h('span', {}, '·'),
-              h('span', {}, h('strong', {}, '3602'), ` สูงสุด ${fmt(st2.max)} · เฉลี่ย ${fmt(st2.avg)}`),
+              h('span', {}, h('strong', {}, 'In'), ` สูงสุด ${fmt(st2.max)} · เฉลี่ย ${fmt(st2.avg)}`),
               h('span', {}, '·'),
-              h('span', {}, h('strong', {}, '3603'), ` สูงสุด ${fmt(st3.max)} · เฉลี่ย ${fmt(st3.avg)}`),
+              h('span', {}, h('strong', {}, 'Out'), ` สูงสุด ${fmt(st3.max)} · เฉลี่ย ${fmt(st3.avg)}`),
             ),
           ),
           h('div', { class: 'chart-box' }, canvas),
@@ -461,7 +461,11 @@ export function mount(root, { repo, store }) {
 
       const line = (label, data, color) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 1.5, pointRadius: 2.5, pointHoverRadius: 5, tension: 0.15, spanGaps: false });
       const flat = (label, value, color) => ({ label, data: s.slots.map(() => value), borderColor: color, borderWidth: 1, borderDash: [5, 4], pointRadius: 0, pointHitRadius: 0 });
-      const datasets = [line('TG-3602', s.tg3602, cssVar('--accent')), line('TG-3603', s.tg3603, cssVar('--accent-2')), line('Diff', s.diff, cssVar('--text-2'))];
+      const datasets = [
+        line(p === 'B' ? 'TI-3602B (In)' : 'TG-3602A (In)', s.tg3602, cssVar('--accent')),
+        line(p === 'B' ? 'TI-2610B (Out)' : 'TI-3603A (Out)', s.tg3603, cssVar('--accent-2')),
+        line('Diff', s.diff, cssVar('--text-2')),
+      ];
       if (limits.tg3603Target != null) datasets.push(flat(`Target ${limits.tg3603Target}`, limits.tg3603Target, cssVar('--crit')));
       if (limits.diffTarget != null) datasets.push(flat(`Diff ${limits.diffTarget}`, limits.diffTarget, cssVar('--text-3')));
 
@@ -638,7 +642,7 @@ export function describeEvent(e) {
 function limitText(l) {
   const dir = { below: '≤', above: '≥' };
   const parts = [];
-  if (l.tg3603Target != null) parts.push(`TG-3603 ${dir[l.tg3603Direction]} ${l.tg3603Target}`);
+  if (l.tg3603Target != null) parts.push(`Temp out ${dir[l.tg3603Direction]} ${l.tg3603Target}`);
   if (l.diffTarget != null) parts.push(`Diff ${dir[l.diffDirection]} ${l.diffTarget}`);
   return parts.join(' · ') || 'ไม่ได้ตั้ง';
 }

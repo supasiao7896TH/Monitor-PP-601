@@ -71,11 +71,34 @@ foreach ($r in $readings) {
     $readingsBySlot[$slotKey][$r.pump] = $r
 }
 
-# 1.1 OSIsoft PI Auto-Pull Setup for PP-601B (TI-2610B)
+# 1.1 Fetch pump status from Cloudflare D1 (/api/state) to know which pumps are RUN
+$pumpStatus = @{ A = 'RUN'; B = 'RUN'; C = 'STANDBY' }
+try {
+    $stateUrl = $ApiUrl -replace '/api/readings.*$', '/api/state'
+    $stateRes = Invoke-RestMethod -Uri $stateUrl -Method GET -TimeoutSec 10
+    if ($stateRes.ok -and $stateRes.state -and $stateRes.state.status -and $stateRes.state.status.value) {
+        $parsedStatus = $stateRes.state.status.value | ConvertFrom-Json
+        foreach ($p in @('A', 'B', 'C')) {
+            if ($parsedStatus.$p) { $pumpStatus[$p] = "$($parsedStatus.$p)".ToUpper() }
+        }
+        Write-Host "Pump status from D1: A=$($pumpStatus.A), B=$($pumpStatus.B), C=$($pumpStatus.C)"
+    }
+} catch {
+    Write-Warning "Could not fetch /api/state (using default A=RUN, B=RUN, C=STANDBY): $($_.Exception.Message)"
+}
+
+# 1.2 OSIsoft PI Auto-Pull Setup (Multi-Tag)
+#   PP-601A/C Out -> TI-3603A (1-PTA.2M.1TI3603A.PV) [shared by active RUN pump between A and C]
+#   PP-601B In    -> TI-3602B (1-PTA.2M.1TI3602B.PV)
+#   PP-601B Out   -> TI-2610B (1-pTA.2M.1TI2610B.PV)
 $piServerName = "gcmppisvr"
-$piTagName = "1-pTA.2M.1TI2610B.PV"
+$piTagMap = @{
+    TI3603A = "1-PTA.2M.1TI3603A.PV"
+    TI3602B = "1-PTA.2M.1TI3602B.PV"
+    TI2610B = "1-pTA.2M.1TI2610B.PV"
+}
+$piPoints = @{}
 $afDll = "C:\Program Files (x86)\PIPC\AF\PublicAssemblies\4.0\OSIsoft.AFSDK.dll"
-$piPoint = $null
 
 if (Test-Path $afDll) {
     try {
@@ -84,16 +107,25 @@ if (Test-Path $afDll) {
         $srv = $srvs[$piServerName]
         if (-not $srv) { $srv = $srvs.Add($piServerName) }
         $srv.Connect()
-        $piPoint = [OSIsoft.AF.PI.PIPoint]::FindPIPoint($srv, $piTagName)
-        Write-Host "Connected to PI Server '$piServerName', Tag '$($piPoint.Name)' ready for PP-601B auto-pull."
+        foreach ($k in $piTagMap.Keys) {
+            try {
+                $pt = [OSIsoft.AF.PI.PIPoint]::FindPIPoint($srv, $piTagMap[$k])
+                if ($pt) {
+                    $piPoints[$k] = $pt
+                    Write-Host "Connected PI Tag [$k]: $($pt.Name)"
+                }
+            } catch {
+                Write-Warning "PI Tag [$k] ($($piTagMap[$k])) not found: $($_.Exception.Message)"
+            }
+        }
     } catch {
         Write-Warning "PI Auto-Pull initialization failed: $($_.Exception.Message)"
     }
 }
 
 function Get-PIValueForSlot {
-    param([DateTime]$SlotDt)
-    if (-not $piPoint) { return $null }
+    param($Point, [DateTime]$SlotDt)
+    if (-not $Point) { return $null }
     try {
         $now = Get-Date
         # PI Server returns No Data for future timestamps; use current time as a provisional value
@@ -101,7 +133,7 @@ function Get-PIValueForSlot {
         $queryDt = if ($SlotDt -gt $now) { $now } else { $SlotDt }
         $localDt = [DateTime]::SpecifyKind($queryDt, [DateTimeKind]::Local)
         $afTime = [OSIsoft.AF.Time.AFTime]::new($localDt)
-        $valObj = $piPoint.InterpolatedValue($afTime)
+        $valObj = $Point.InterpolatedValue($afTime)
         if ($valObj -and $valObj.IsGood) {
             return [Math]::Round([double]$valObj.Value, 1)
         }
@@ -109,55 +141,164 @@ function Get-PIValueForSlot {
     return $null
 }
 
-# 1.2 Decoupled PI Auto-Pull & Smart Backfill (Cloud First: runs BEFORE touching Excel)
-if ($piPoint) {
+function Get-ShiftIdForBkk {
+    param([DateTime]$BkkDt)
+    $mins = $BkkDt.Hour * 60 + $BkkDt.Minute
+    if ($mins -ge 450 -and $mins -lt 1170) {
+        return "$($BkkDt.ToString('yyyy-MM-dd'))_D"
+    }
+    if ($mins -lt 450) {
+        return "$($BkkDt.AddDays(-1).ToString('yyyy-MM-dd'))_N"
+    }
+    return "$($BkkDt.ToString('yyyy-MM-dd'))_N"
+}
+
+function Get-RecentSlots {
+    param([DateTime]$NowBkk, [int]$HoursBack = 12)
+    $hours = @(1, 4, 7, 10, 13, 16, 19, 22)
+    $slots = @()
+    $startDate = $NowBkk.Date.AddDays(-1)
+    $endDate = $NowBkk.Date
+    $d = $startDate
+    while ($d -le $endDate) {
+        foreach ($h in $hours) {
+            $dt = $d.AddHours($h)
+            if ($dt -ge $NowBkk.AddHours(-$HoursBack) -and $dt -le $NowBkk.AddMinutes(30)) {
+                $slots += $dt
+            }
+        }
+        $d = $d.AddDays(1)
+    }
+    return $slots
+}
+
+# 1.3 Decoupled PI Auto-Pull & Smart Backfill (Cloud First: runs BEFORE touching Excel)
+if ($piPoints.Count -gt 0) {
     $now = Get-Date
-    $postEndpoint = "https://monitor-pp-601.supasiao.workers.dev/api/readings"
+    $postEndpoint = ($ApiUrl -replace '/api/readings.*$', '/api/readings')
+
+    # Build target map of (pump, slotDt) to pull:
+    #   1) All recent 3h slots (last 12h) for RUN pumps (auto-creates slots for B even without LINE messages)
+    #   2) Any existing reading in D1 missing PI-sourced values (Smart Backfill)
+    $targets = @{}
+    $recentSlots = Get-RecentSlots -NowBkk $now -HoursBack 12
+    foreach ($slotDt in $recentSlots) {
+        $slotKey = $slotDt.ToString("yyyy-MM-dd HH:mm")
+        if ($pumpStatus.B -eq 'RUN') {
+            $targets["B|$slotKey"] = @{ pump = 'B'; bkkDt = $slotDt }
+        }
+        if ($pumpStatus.A -eq 'RUN') {
+            $targets["A|$slotKey"] = @{ pump = 'A'; bkkDt = $slotDt }
+        }
+        if ($pumpStatus.C -eq 'RUN') {
+            $targets["C|$slotKey"] = @{ pump = 'C'; bkkDt = $slotDt }
+        }
+    }
     foreach ($r in $readings) {
-        if ($r.pump -ne 'B') { continue }
         $utcMs = [long]$r.slotTime
         $bkkDt = [DateTimeOffset]::FromUnixTimeMilliseconds($utcMs).AddHours(7).DateTime
-        
-        # Don't check future slots
         if ($bkkDt -gt $now.AddMinutes(30)) { continue }
+        $slotKey = $bkkDt.ToString("yyyy-MM-dd HH:mm")
+        $missIn = ($null -eq $r.tg3602 -or $r.tg3602 -eq '')
+        $missOut = ($null -eq $r.tg3603 -or $r.tg3603 -eq '')
+        if ($r.pump -eq 'B' -and ($missIn -or $missOut)) {
+            $targets["B|$slotKey"] = @{ pump = 'B'; bkkDt = $bkkDt }
+        } elseif (($r.pump -eq 'A' -or $r.pump -eq 'C') -and $missOut -and $pumpStatus[$r.pump] -eq 'RUN') {
+            $targets["$($r.pump)|$slotKey"] = @{ pump = $r.pump; bkkDt = $bkkDt }
+        }
+    }
 
-        $isRecent = $bkkDt -ge $now.AddHours(-12)
-        $isMissing = ($null -eq $r.tg3603 -or $r.tg3603 -eq '')
+    foreach ($t in ($targets.Values | Sort-Object { $_.bkkDt }, { $_.pump })) {
+        $pump = $t.pump
+        $bkkDt = $t.bkkDt
+        $slotKey = $bkkDt.ToString("yyyy-MM-dd HH:mm")
+        $utcMs = [DateTimeOffset]::new([DateTime]::SpecifyKind($bkkDt.AddHours(-7), [DateTimeKind]::Utc)).ToUnixTimeMilliseconds()
+        $id = "${pump}_$($bkkDt.ToString('yyyyMMddHHmm'))"
 
-        if ($isRecent -or $isMissing) {
-            $piVal = Get-PIValueForSlot -SlotDt $bkkDt
-            if ($null -ne $piVal) {
-                $curVal = if ($null -ne $r.tg3603 -and $r.tg3603 -ne '') { [double]$r.tg3603 } else { $null }
-                if ($null -eq $curVal -or [Math]::Abs($curVal - $piVal) -gt 0.05) {
-                    try {
-                        $recBy = if ($r.recordedBy -and $r.recordedBy -notmatch "PI DataLink") {
-                            "$($r.recordedBy) / PI DataLink"
-                        } else {
-                            "PI DataLink"
-                        }
+        $existing = $null
+        if ($readingsBySlot.ContainsKey($slotKey) -and $readingsBySlot[$slotKey].ContainsKey($pump)) {
+            $existing = $readingsBySlot[$slotKey][$pump]
+        }
 
-                        $postBody = @{
-                            id = $r.id
-                            pump = "B"
-                            slotTime = $utcMs
-                            shiftId = $r.shiftId
-                            tg3603 = $piVal
-                            recordedBy = $recBy
-                        } | ConvertTo-Json
+        $newIn = $null
+        $newOut = $null
+        $changed = $false
+        $logParts = @()
 
-                        Invoke-RestMethod -Uri $postEndpoint -Method POST -Body $postBody -ContentType "application/json" -TimeoutSec 5 | Out-Null
-                        Write-Host "  [PI AUTO-PULL] $($bkkDt.ToString('yyyy-MM-dd HH:mm')) TI-2610B -> $piVal °C synced to D1 (was: $curVal)"
-                        
-                        # Update local reading in memory so Excel sync gets the new value
-                        $r.tg3603 = $piVal
-                        $slotKey = $bkkDt.ToString("yyyy-MM-dd HH:mm")
-                        if ($readingsBySlot.ContainsKey($slotKey) -and $readingsBySlot[$slotKey].ContainsKey('B')) {
-                            $readingsBySlot[$slotKey]['B'].tg3603 = $piVal
-                        }
-                    } catch {
-                        Write-Warning "Failed to push PI reading to D1: $($_.Exception.Message)"
-                    }
+        if ($pump -eq 'B') {
+            if ($piPoints.ContainsKey('TI3602B')) {
+                $piIn = Get-PIValueForSlot -Point $piPoints['TI3602B'] -SlotDt $bkkDt
+                $curIn = if ($existing -and $null -ne $existing.tg3602 -and $existing.tg3602 -ne '') { [double]$existing.tg3602 } else { $null }
+                if ($null -ne $piIn -and ($null -eq $curIn -or [Math]::Abs($curIn - $piIn) -gt 0.05)) {
+                    $newIn = $piIn
+                    $changed = $true
+                    $logParts += "TI-3602B=$piIn (was: $curIn)"
                 }
+            }
+            if ($piPoints.ContainsKey('TI2610B')) {
+                $piOut = Get-PIValueForSlot -Point $piPoints['TI2610B'] -SlotDt $bkkDt
+                $curOut = if ($existing -and $null -ne $existing.tg3603 -and $existing.tg3603 -ne '') { [double]$existing.tg3603 } else { $null }
+                if ($null -ne $piOut -and ($null -eq $curOut -or [Math]::Abs($curOut - $piOut) -gt 0.05)) {
+                    $newOut = $piOut
+                    $changed = $true
+                    $logParts += "TI-2610B=$piOut (was: $curOut)"
+                }
+            }
+        } elseif ($pump -eq 'A' -or $pump -eq 'C') {
+            if ($piPoints.ContainsKey('TI3603A')) {
+                $piOut = Get-PIValueForSlot -Point $piPoints['TI3603A'] -SlotDt $bkkDt
+                $curOut = if ($existing -and $null -ne $existing.tg3603 -and $existing.tg3603 -ne '') { [double]$existing.tg3603 } else { $null }
+                if ($null -ne $piOut -and ($null -eq $curOut -or [Math]::Abs($curOut - $piOut) -gt 0.05)) {
+                    $newOut = $piOut
+                    $changed = $true
+                    $logParts += "TI-3603A=$piOut (was: $curOut)"
+                }
+            }
+        }
+
+        if ($changed) {
+            try {
+                $prevRec = if ($existing) { $existing.recordedBy } else { '' }
+                $recBy = if ($prevRec -and $prevRec -notmatch "PI DataLink") {
+                    "$prevRec / PI DataLink"
+                } else {
+                    "PI DataLink"
+                }
+
+                $payloadHash = @{
+                    id = $id
+                    pump = $pump
+                    slotTime = $utcMs
+                    shiftId = if ($existing -and $existing.shiftId) { $existing.shiftId } else { Get-ShiftIdForBkk -BkkDt $bkkDt }
+                    recordedBy = $recBy
+                }
+                if ($null -ne $newIn) { $payloadHash['tg3602'] = $newIn }
+                if ($null -ne $newOut) { $payloadHash['tg3603'] = $newOut }
+
+                $postBody = $payloadHash | ConvertTo-Json
+                Invoke-RestMethod -Uri $postEndpoint -Method POST -Body $postBody -ContentType "application/json" -TimeoutSec 5 | Out-Null
+                Write-Host "  [PI AUTO-PULL] $slotKey PP-601$pump -> $($logParts -join ', ') synced to D1"
+
+                # Update local reading in memory so Excel sync gets the new value immediately
+                if (-not $readingsBySlot.ContainsKey($slotKey)) {
+                    $readingsBySlot[$slotKey] = @{}
+                }
+                if (-not $readingsBySlot[$slotKey].ContainsKey($pump)) {
+                    $readingsBySlot[$slotKey][$pump] = [PSCustomObject]@{
+                        id = $id
+                        pump = $pump
+                        slotTime = $utcMs
+                        shiftId = $payloadHash['shiftId']
+                        tg3602 = $newIn
+                        tg3603 = $newOut
+                        recordedBy = $recBy
+                    }
+                } else {
+                    if ($null -ne $newIn) { $readingsBySlot[$slotKey][$pump].tg3602 = $newIn }
+                    if ($null -ne $newOut) { $readingsBySlot[$slotKey][$pump].tg3603 = $newOut }
+                }
+            } catch {
+                Write-Warning "Failed to push PI reading ($id) to D1: $($_.Exception.Message)"
             }
         }
     }

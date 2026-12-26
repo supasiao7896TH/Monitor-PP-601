@@ -49,7 +49,7 @@ export function mount(root, { repo, store, applyTheme }) {
   async function exportCsv() {
     const to = Date.now() + 24 * 3600 * 1000;
     const rows = (await repo.getReadings(to - 31 * 24 * 3600 * 1000, to)).filter((r) => !r.voided).sort((a, b) => a.slotTime - b.slotTime || a.pump.localeCompare(b.pump));
-    const head = ['วันที่-เวลา', 'pump', 'TG-3602', 'TG-3603', 'Diff', 'ผู้จด', 'หมายเหตุ'];
+    const head = ['วันที่-เวลา', 'pump', 'Temp in (TG-3602A/TI-3602B)', 'Temp out (TI-3603A/TI-2610B)', 'Diff', 'ผู้จด', 'หมายเหตุ'];
     const lines = [head, ...rows.map((r) => [`${new Date(r.slotTime + 7 * 3600e3).toISOString().slice(0, 10)} ${formatTime(r.slotTime)}`, r.pump, r.tg3602, r.tg3603, calcDiff(r.tg3602, r.tg3603), r.recordedBy, r.note])];
     const csv = '﻿' + lines.map((l) => l.map(escapeCsv).join(',')).join('\r\n');
     const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'pp601-readings.csv' });
@@ -103,12 +103,12 @@ export function mount(root, { repo, store, applyTheme }) {
         'section',
         { class: 'card stack' },
         h('h2', {}, 'เกณฑ์เตือน'),
-        h('p', { class: 'caption warn-text' }, 'ค่าเริ่มต้น: TG-3603 ต้องมากกว่า 70 (ยืนยันแล้ว) · Diff ต่ำกว่า 20 เป็นข้อสันนิษฐานที่ยังไม่ได้ยืนยันกับหน้างาน · เว้นค่าว่างถ้าไม่ต้องการให้ติดธง'),
-        h('label', { for: 'st-t3603' }, 'TG-3603 (oil out) target °C'),
+        h('p', { class: 'caption warn-text' }, 'ค่าเริ่มต้น: Temp out (TI-3603A / TI-2610B) ต้องมากกว่า 70 (ยืนยันแล้ว) · Diff ต่ำกว่า 20 เป็นข้อสันนิษฐานที่ยังไม่ได้ยืนยันกับหน้างาน · เว้นค่าว่างถ้าไม่ต้องการให้ติดธง'),
+        h('label', { for: 'st-t3603' }, 'Temp out (TI-3603A / TI-2610B) target °C'),
         t3603,
-        h('label', { for: 'st-d3603' }, 'TG-3603 ควรอยู่'),
+        h('label', { for: 'st-d3603' }, 'Temp out ควรอยู่'),
         d3603,
-        h('label', { for: 'st-tdiff' }, 'Diff (3602−3603) target °C'),
+        h('label', { for: 'st-tdiff' }, 'Diff (In−Out) target °C'),
         tDiff,
         h('label', { for: 'st-ddiff' }, 'Diff ควรอยู่'),
         dDiff,

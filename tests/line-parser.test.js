@@ -97,7 +97,7 @@ C 128/105`;
     expect(b.tg3602).toBe(115);
     expect(b.tg3603).toBeNull();
     expect(b.diff).toBeNull();
-    expect(res.replyText).toContain('PP-601B: 115/- (รอ DCS)');
+    expect(res.replyText).toContain('PP-601B: 115/- (รอ PI TI-2610B)');
   });
 
   it('รองรับกรณีส่งเฉพาะค่าปั๊ม B เดี่ยวๆ เช่น "B 115" หรือ "PP-601B: 115"', () => {
@@ -222,5 +222,26 @@ C 108/81`;
     // ส่งตอน 13:00 ไม่ควรได้ 01:00 วันพรุ่งนี้ (ซึ่งห่างไป 12 ชม.)
     const res = parseLineMessage(text, bkk(2026, 11, 8, 13, 0));
     expect(res.slotTime).toBeLessThanOrEqual(bkk(2026, 11, 8, 13, 0) + 1.5 * 3600 * 1000);
+  });
+
+  it('รองรับข้อความจริงจาก 001.png (ส่งเฉพาะปั๊ม A ค่าเดี่ยว Temp 111/112)', () => {
+    const cases = [
+      { msg: '10:00\nA\nTemp 111', ref: bkk(2026, 12, 26, 9, 48), h: 10, temp: 111 },
+      { msg: '13:00\nA\nTemp 112', ref: bkk(2026, 12, 26, 12, 59), h: 13, temp: 112 },
+      { msg: '16:00\nA\nTemp 112', ref: bkk(2026, 12, 26, 15, 53), h: 16, temp: 112 },
+      { msg: '19:00\nA\nTemp 112', ref: bkk(2026, 12, 26, 19, 9), h: 19, temp: 112 },
+    ];
+    for (const c of cases) {
+      const res = parseLineMessage(c.msg, c.ref);
+      expect(res.isPumpReport).toBe(true);
+      expect(res.ok).toBe(true);
+      expect(res.slotTime).toBe(bkk(2026, 12, 26, c.h, 0));
+      expect(res.readings).toHaveLength(1);
+      expect(res.readings[0].pump).toBe('A');
+      expect(res.readings[0].tg3602).toBe(c.temp);
+      expect(res.readings[0].tg3603).toBeNull();
+      expect(res.readings[0].diff).toBeNull();
+      expect(res.replyText).toContain(`PP-601A: ${c.temp}/- (รอ PI TI-3603A)`);
+    }
   });
 });

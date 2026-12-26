@@ -78,7 +78,7 @@ function Register-PP601UserTask {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings `
-        -Description "Auto-sync PP-601 readings (Cloudflare D1 + PI TI-2610B) into K:\PE1 Excel for $me (Zero-Flash)" -Force | Out-Null
+        -Description "Auto-sync PP-601 readings (Cloudflare D1 + PI TI-3603A / TI-3602B / TI-2610B) into K:\PE1 Excel for $me (Zero-Flash)" -Force | Out-Null
 
     # Remove the old shared-name task, but only if it belongs to this user (cannot/should not touch others')
     $legacy = Get-ScheduledTask -TaskName $script:PP601LegacyTaskName -ErrorAction SilentlyContinue

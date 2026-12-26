@@ -17,7 +17,7 @@ import {
   formatTime,
   PUMPS,
 } from '../modules/shift-logic.js';
-import { STATE_LABEL, POINT_LABEL } from '../modules/app-config.js';
+import { STATE_LABEL, PUMP_TAGS } from '../modules/app-config.js';
 import { openSwitchDialog } from '../modules/dialogs.js';
 
 const HOUR = 3600 * 1000;
@@ -247,9 +247,12 @@ export function mount(root, { repo, store }) {
 
     for (const p of pumps) {
       const ex = existing(p);
-      const labelIn = p === 'B' ? 'TG-2602B (หน้างาน)' : POINT_LABEL.tg3602;
-      const labelOut = p === 'B' ? 'TG-2603B (DCS: TI-2610B)' : POINT_LABEL.tg3603;
-      const isPiAuto = p === 'B' && ex?.tg3603 != null && (ex?.recordedBy || '').includes('PI');
+      const tags = PUMP_TAGS[p];
+      const labelIn = `${tags.in} (${tags.inSource === 'PI' ? 'PI' : 'หน้างาน'})`;
+      const labelOut = `${tags.out} (${tags.outSource === 'PI' ? 'PI' : 'หน้างาน'})`;
+      const hasPiSource = (ex?.recordedBy || '').includes('PI');
+      const isPiInAuto = tags.inSource === 'PI' && ex?.tg3602 != null && hasPiSource;
+      const isPiOutAuto = tags.outSource === 'PI' && ex?.tg3603 != null && hasPiSource;
 
       const a = h('input', {
         id: `a-${p}`,
@@ -285,7 +288,7 @@ export function mount(root, { repo, store }) {
         }
         diffOut.textContent = va.tg3602 != null && va.tg3603 != null ? `Diff ${calcDiff(va.tg3602, va.tg3603)}` : 'Diff –';
         const ev = evaluate(va, limits);
-        if (va.tg3603 != null) flags.append(flagChip(ev.tg3603, p === 'B' ? 'TG-2603B' : 'TG-3603'));
+        if (va.tg3603 != null) flags.append(flagChip(ev.tg3603, tags.out));
         if (va.tg3602 != null && va.tg3603 != null) flags.append(flagChip(ev.diff, 'Diff'));
       };
       for (const el of [a, b, note]) el.addEventListener('input', () => (touched.add(p), refresh()));
@@ -299,8 +302,8 @@ export function mount(root, { repo, store }) {
           h(
             'div',
             { class: 'two-col' },
-            h('div', {}, h('label', { for: `a-${p}` }, labelIn), a),
-            h('div', {}, h('label', { for: `b-${p}` }, labelOut, isPiAuto ? h('span', { class: 'caption', style: 'color: var(--accent); margin-left: 4px;' }, '🤖 PI Auto') : null), b),
+            h('div', {}, h('label', { for: `a-${p}` }, labelIn, isPiInAuto ? h('span', { class: 'caption', style: 'color: var(--accent); margin-left: 4px;' }, '🤖 PI Auto') : null), a),
+            h('div', {}, h('label', { for: `b-${p}` }, labelOut, isPiOutAuto ? h('span', { class: 'caption', style: 'color: var(--accent); margin-left: 4px;' }, '🤖 PI Auto') : null), b),
           ),
           h('div', { class: 'row-between' }, diffOut, flags),
           note,
@@ -449,8 +452,8 @@ export function mount(root, { repo, store }) {
         'tr',
         {},
         pumps.flatMap((p) => [
-          h('th', { class: 'sub' }, p === 'B' ? 'In (2602)' : 'In (3602)'),
-          h('th', { class: 'sub' }, p === 'B' ? 'Out (2603)' : 'Out (3603)'),
+          h('th', { class: 'sub' }, `In (${PUMP_TAGS[p].in})`),
+          h('th', { class: 'sub' }, `Out (${PUMP_TAGS[p].out})`),
         ]),
       ),
     );
