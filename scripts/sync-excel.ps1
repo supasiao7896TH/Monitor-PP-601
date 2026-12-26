@@ -163,7 +163,7 @@ function Get-RecentSlots {
     while ($d -le $endDate) {
         foreach ($h in $hours) {
             $dt = $d.AddHours($h)
-            if ($dt -ge $NowBkk.AddHours(-$HoursBack) -and $dt -le $NowBkk.AddMinutes(30)) {
+            if ($dt -ge $NowBkk.AddHours(-$HoursBack) -and $dt -le $NowBkk) {
                 $slots += $dt
             }
         }
@@ -197,7 +197,7 @@ if ($piPoints.Count -gt 0) {
     foreach ($r in $readings) {
         $utcMs = [long]$r.slotTime
         $bkkDt = [DateTimeOffset]::FromUnixTimeMilliseconds($utcMs).AddHours(7).DateTime
-        if ($bkkDt -gt $now.AddMinutes(30)) { continue }
+        if ($bkkDt -gt $now) { continue }
         $slotKey = $bkkDt.ToString("yyyy-MM-dd HH:mm")
         $missIn = ($null -eq $r.tg3602 -or $r.tg3602 -eq '')
         $missOut = ($null -eq $r.tg3603 -or $r.tg3603 -eq '')
@@ -542,7 +542,7 @@ try {
 
         # Future Safety Guard: Never write readings into future slots
         $slotDateTime = $currentDate.Date.AddHours([int]$normalizedTime.Substring(0,2)).AddMinutes([int]$normalizedTime.Substring(3,2))
-        if ($slotDateTime -gt (Get-Date).AddMinutes(30)) {
+        if ($slotDateTime -gt (Get-Date)) {
             continue
         }
 

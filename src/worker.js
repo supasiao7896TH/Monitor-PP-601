@@ -406,22 +406,30 @@ export async function saveToD1(readings, db) {
       updatedAt = excluded.updatedAt
   `);
 
-  const batch = readings.map((r) =>
-    stmt.bind(
+  const batch = readings.map((r) => {
+    const inVal = r.tg3602 != null ? Number(r.tg3602) : null;
+    const outVal = r.tg3603 != null ? Number(r.tg3603) : null;
+    const diffVal =
+      r.diff != null
+        ? Number(r.diff)
+        : inVal != null && outVal != null
+          ? Math.round((inVal - outVal) * 10) / 10
+          : null;
+    return stmt.bind(
       r.id,
       r.pump,
       Number(r.slotTime),
       r.shiftId || (r.slotTime ? shiftOf(Number(r.slotTime)) : ''),
-      r.tg3602 != null ? Number(r.tg3602) : null,
-      r.tg3603 != null ? Number(r.tg3603) : null,
-      r.diff != null ? Number(r.diff) : null,
+      inVal,
+      outVal,
+      diffVal,
       r.note || '',
       r.recordedBy || 'LINE Bot',
       r.voided ? 1 : 0,
       r.voidedBy || '',
       Number(r.updatedAt || Date.now())
-    )
-  );
+    );
+  });
 
   try {
     await db.batch(batch);

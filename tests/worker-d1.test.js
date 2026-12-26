@@ -90,6 +90,36 @@ describe('Cloudflare D1 Integration & Sync', () => {
     expect(executed[0].args[6]).toBeNull();
   });
 
+  it('saveToD1: คำนวณ diff อัตโนมัติตั้งแต่ตอน INSERT เมื่อมีทั้ง tg3602 และ tg3603 แต่ไม่ได้ส่ง diff มา', async () => {
+    const executed = [];
+    const mockDb = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn((...args) => ({ sql, args })),
+      })),
+      batch: vi.fn(async (statements) => {
+        executed.push(...statements);
+        return statements.map(() => ({ success: true }));
+      }),
+    };
+
+    await saveToD1([
+      {
+        id: 'B_202612261000',
+        pump: 'B',
+        slotTime: 1798254000000,
+        shiftId: '2026-12-26_D',
+        tg3602: 96.4,
+        tg3603: 84.8,
+        recordedBy: 'PI DataLink',
+      },
+    ], mockDb);
+
+    expect(executed).toHaveLength(1);
+    expect(executed[0].args[4]).toBe(96.4);
+    expect(executed[0].args[5]).toBe(84.8);
+    expect(executed[0].args[6]).toBe(11.6);
+  });
+
   it('repo-local syncD1: ดึงข้อมูลจาก /api/readings แล้วผสานเข้า IndexedDB/LocalStorage สำเร็จ', async () => {
     const mockApiResponse = {
       ok: true,
